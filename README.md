@@ -9,6 +9,7 @@ Proyecto de la materia Inteligencia Artificial (SCC-1012), grupo 9SA,
 Instituto Tecnológico de Oaxaca.
 
 **Integrantes:** Cruz Ruiz Hector Fernando y García Gallegos Eric
+
 **Docente:** Matadamas Ortiz Idarh Claudio
 
 ## Planteamiento
