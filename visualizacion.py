@@ -10,16 +10,21 @@ Uso:
 """
 import random
 import tkinter as tk
+from tkinter import font as tkfont
 
 import ags_surtido as ags
+from interfaz import marcas_verticales
 
 
 # 1. DATOS DE CONFIGURACIÓN
 
-# Valores del ejemplo, guardados al importar para poder volver a ellos
-# después de usar_datos_tienda().
-EJEMPLO = {nombre: getattr(ags, nombre)
-           for nombre in ("LOTES", "P", "LAMBDA", "N", "GEN", "L", "PM")}
+# Valores de demostración y límites de los parámetros editables.
+# Los lotes, el presupuesto y lambda son siempre los de la tienda (ags_surtido.py).
+N_DEMO = 6
+GEN_DEMO = 30
+SEMILLA_DEMO = 2
+N_MIN, N_MAX = 4, 8
+GEN_MAX = 100
 
 ETAPAS = ["Población", "Emparejamiento", "Cruce", "Mutación",
           "Unión y orden", "Eliminación", "Renumeración"]
@@ -35,11 +40,37 @@ PUNTO_CRUCE = "#d00000"
 PALETA = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd", "#8c564b",
           "#e377c2", "#17becf", "#bcbd22", "#d62728", "#7f7f7f"]
 
+# Leyenda del linaje: (marca, color, texto)
+LEYENDA_LINAJE = [("──", "#aaaaaa", "Gris: ya era padre y pasa sin cambios"),
+                  ("──", "#f0a030", "Naranja: es un hijo; une a sus 2 padres"),
+                  ("●", VERDE_BORDE, "Verde: el costo cabe en el presupuesto"),
+                  ("●", ROJO_BORDE, "Rojo: el costo se pasa del presupuesto"),
+                  ("○", "#1f77b4", "Anillo azul: el mejor de la generación")]
 
-def usar_ejemplo():
-    """Restaura los datos y parámetros del ejemplo de 3 prendas."""
-    for nombre, valor in EJEMPLO.items():
-        setattr(ags, nombre, valor)
+
+def leer_parametros(texto_n, texto_gen, texto_semilla):
+    """Valida los campos y regresa (N, generaciones, semilla) o lanza ValueError."""
+    try:
+        n = int(texto_n.strip())
+    except ValueError:
+        raise ValueError("N debe ser un número entero.")
+    if n < N_MIN or n > N_MAX:
+        raise ValueError(f"N debe estar entre {N_MIN} y {N_MAX}.")
+    if n % 2 != 0:
+        raise ValueError("N debe ser par (se forman parejas).")
+
+    try:
+        generaciones = int(texto_gen.strip())
+    except ValueError:
+        raise ValueError("Las generaciones deben ser un número entero.")
+    if generaciones < 1 or generaciones > GEN_MAX:
+        raise ValueError(f"Las generaciones deben estar entre 1 y {GEN_MAX}.")
+
+    try:
+        semilla = int(texto_semilla.strip())
+    except ValueError:
+        raise ValueError("La semilla debe ser un número entero.")
+    return n, generaciones, semilla
 
 
 # 2. MOTOR: reproduce la corrida de ags() y guarda cada etapa
@@ -124,40 +155,84 @@ class Simulacion:
 # 3. INTERFAZ
 
 class App:
-    ANCHO_PANEL = 360
-    GRAF_ANCHO, GRAF_ALTO = 330, 190
-    GRAFO_ALTO = 130
+    ALTO_GRAFICA = 120
+    ALTO_GRAFO = 70
+    LINEAS_RESULTADO = 9
 
     def __init__(self, raiz):
         self.raiz = raiz
         raiz.title("Visualización del AGS - Surtido de uniformes")
-        raiz.geometry("1320x800")
-        self.modo = "Ejemplo (3 prendas)"
+        raiz.geometry("1366x768")
+        raiz.minsize(1100, 680)
         self.reproduciendo = False
         self.trabajo = None
         self.ampliadas = {}      # nombre -> (ventana, lienzo)
-        usar_ejemplo()
+        self.ancho_dibujado = 0
+        self.fuentes = {}
+        self.calcular_medidas()
         self.construir_interfaz()
         self.reiniciar()
+
+    def fuente(self, tamano, negrita=False, fija=False):
+        """Fuente con nombre de Tk (TkDefaultFont o TkFixedFont) con otro tamaño."""
+        clave = (tamano, negrita, fija)
+        if clave not in self.fuentes:
+            base = tkfont.nametofont("TkFixedFont" if fija else "TkDefaultFont")
+            copia = base.copy()
+            copia.configure(size=tamano)
+            if negrita:
+                copia.configure(weight="bold")
+            self.fuentes[clave] = copia
+        return self.fuentes[clave]
+
+    def calcular_medidas(self):
+        """Todas las medidas salen de font.measure() y metrics() sobre las fuentes en uso."""
+        normal = self.fuente(9)
+        negrita = self.fuente(9, True)
+        titulo = self.fuente(10, True)
+        bits = self.fuente(9, True, True)
+
+        # Celda de un bit y nodo (debe alojar la peor aptitud posible con separador de miles)
+        self.celda = bits.measure("0") + 8
+        peor = "f = -1,999,999   costo = 14,400"
+        self.ancho_nodo = max(ags.L * self.celda + 16, normal.measure(peor) + 16)
+        self.y_bits = titulo.metrics("linespace") + 10
+        self.y_texto = self.y_bits + self.celda + 4
+        self.alto_nodo = self.y_texto + normal.metrics("linespace") + 6
+
+        # Filas de bits (etiqueta a la izquierda) y texto de aptitud a su derecha
+        self.x_bits = negrita.measure("H16") + 16
+        self.ancho_aptitud = normal.measure("f = -1,999,999") + 12
+
+        # Tabla de unión y eliminación
+        self.x_numero = normal.measure("#16") + 10
+        self.x_etiqueta = self.x_numero + 8
+        self.x_bits_tabla = self.x_etiqueta + negrita.measure("H16") + 10
+        self.ancho_rol = normal.measure("hijo  -  se elimina") + 12
+
+        # Panel lateral: cabe el lote de nombre más largo y la leyenda más larga
+        lotes = max(normal.measure("  - " + lote[0]) for lote in ags.LOTES)
+        leyenda = max(self.fuente(8).measure(texto) for _, _, texto in LEYENDA_LINAJE)
+        self.ancho_panel = max(lotes + 50, leyenda + 110) + 40
 
     # Construcción de la ventana
 
     def construir_interfaz(self):
         barra = tk.Frame(self.raiz, padx=8, pady=6)
         barra.pack(side="top", fill="x")
-
-        tk.Label(barra, text="Datos:").pack(side="left")
-        tk.Button(barra, text="Ejemplo (3 prendas)",
-                  command=lambda: self.cambiar_modo("ejemplo")).pack(side="left", padx=4)
-        tk.Button(barra, text="Datos de la tienda",
-                  command=lambda: self.cambiar_modo("tienda")).pack(side="left", padx=4)
-        tk.Label(barra, text="Semilla:").pack(side="left", padx=(16, 2))
-        self.var_semilla = tk.StringVar(value="1")
-        tk.Entry(barra, textvariable=self.var_semilla, width=7).pack(side="left")
+        tk.Label(barra, text=f"Población N ({N_MIN} a {N_MAX}, par):").pack(side="left")
+        self.var_n = tk.StringVar(value=str(N_DEMO))
+        tk.Entry(barra, textvariable=self.var_n, width=4).pack(side="left", padx=(2, 8))
+        tk.Label(barra, text=f"Generaciones (1 a {GEN_MAX}):").pack(side="left")
+        self.var_gen = tk.StringVar(value=str(GEN_DEMO))
+        tk.Entry(barra, textvariable=self.var_gen, width=5).pack(side="left", padx=(2, 8))
+        tk.Label(barra, text="Semilla:").pack(side="left")
+        self.var_semilla = tk.StringVar(value=str(SEMILLA_DEMO))
+        tk.Entry(barra, textvariable=self.var_semilla, width=7).pack(side="left", padx=(2, 8))
+        tk.Button(barra, text="Valores de demostración",
+                  command=self.valores_demostracion).pack(side="left", padx=4)
         self.var_parametros = tk.StringVar()
-        tk.Label(barra, textvariable=self.var_parametros, fg="#333").pack(side="left", padx=16)
-        self.var_aviso = tk.StringVar()
-        tk.Label(barra, textvariable=self.var_aviso, fg=ROJO_BORDE).pack(side="left")
+        tk.Label(barra, textvariable=self.var_parametros, fg="#333").pack(side="left", padx=(8, 0))
 
         controles = tk.Frame(self.raiz, padx=8, pady=2)
         controles.pack(side="top", fill="x")
@@ -171,49 +246,75 @@ class App:
         self.velocidad.set(5)
         self.velocidad.pack(side="left")
         tk.Label(controles, text="lenta  <->  rápida", fg="#666").pack(side="left", padx=6)
+        self.var_aviso = tk.StringVar()
+        tk.Label(controles, textvariable=self.var_aviso, fg=ROJO_BORDE,
+                 font=self.fuente(10, True)).pack(side="left", padx=16)
 
-        # Panel lateral
-        panel = tk.Frame(self.raiz, width=self.ANCHO_PANEL, padx=8, pady=6)
+        # Panel lateral: la gráfica y el mejor surtido se reparten la altura que sobra
+        panel = tk.Frame(self.raiz, width=self.ancho_panel, padx=8, pady=6)
         panel.pack(side="right", fill="y")
-        panel.pack_propagate(False)
+        panel.grid_propagate(False)
+        panel.columnconfigure(0, weight=1)
+        panel.rowconfigure(1, weight=1)     # la gráfica se lleva la altura que sobra
 
         estado = tk.LabelFrame(panel, text="Estado", padx=8, pady=4)
-        estado.pack(fill="x")
-        self.var_gen = tk.StringVar()
-        self.var_etapa = tk.StringVar()
+        estado.grid(row=0, column=0, sticky="ew")
+        self.var_gen_etapa = tk.StringVar()
         self.var_mejor = tk.StringVar()
-        self.var_cromosoma = tk.StringVar()
         self.var_promedio = tk.StringVar()
-        for variable in (self.var_gen, self.var_etapa, self.var_mejor, self.var_cromosoma, self.var_promedio):
-            tk.Label(estado, textvariable=variable, anchor="w", justify="left",
-                     wraplength=self.ANCHO_PANEL - 40).pack(fill="x")
+        for variable in (self.var_gen_etapa, self.var_mejor, self.var_promedio):
+            tk.Label(estado, textvariable=variable, anchor="w", justify="left", font=self.fuente(9),
+                     wraplength=self.ancho_panel - 40).pack(fill="x")
 
         grafica = tk.LabelFrame(panel, text="Convergencia", padx=4, pady=4)
-        grafica.pack(fill="x", pady=8)
-        self.grafica = tk.Canvas(grafica, width=self.GRAF_ANCHO, height=self.GRAF_ALTO,
-                                 bg="white", highlightthickness=0)
-        self.grafica.pack()
-        tk.Button(grafica, text="Ampliar", command=lambda: self.ampliar("grafica")).pack(anchor="e")
+        grafica.grid(row=1, column=0, sticky="nsew", pady=4)
+        # El pie (nota y botón) se empaqueta primero para que nunca quede cortado
+        pie = tk.Frame(grafica)
+        pie.pack(side="bottom", fill="x")
+        self.grafica = tk.Canvas(grafica, height=self.ALTO_GRAFICA, bg="white", highlightthickness=0)
+        self.grafica.pack(fill="both", expand=True)
+        self.grafica.bind("<Configure>", lambda e: self.dibujar_grafica())
         self.var_nota_grafica = tk.StringVar()
-        tk.Label(grafica, textvariable=self.var_nota_grafica, fg="#666", font=("Segoe UI", 8),
-                 wraplength=self.ANCHO_PANEL - 40, justify="left").pack(fill="x")
+        tk.Label(pie, textvariable=self.var_nota_grafica, fg="#666", font=self.fuente(8),
+                 wraplength=self.ancho_panel - 40, justify="left").pack(side="left", fill="x")
+        # El botón va sobre la esquina superior derecha de la gráfica, sin ocupar una fila
+        tk.Button(grafica, text="Ampliar", font=self.fuente(8),
+                  command=lambda: self.ampliar("grafica")).place(in_=self.grafica, relx=1.0, x=-2, y=2, anchor="ne")
 
-        linaje = tk.LabelFrame(panel, text="Linaje de las generaciones", padx=4, pady=4)
-        linaje.pack(fill="x", pady=(0, 8))
-        self.grafo = tk.Canvas(linaje, width=self.GRAF_ANCHO, height=self.GRAFO_ALTO,
-                               bg="white", highlightthickness=0)
-        self.grafo.pack()
-        tk.Button(linaje, text="Ampliar", command=lambda: self.ampliar("grafo")).pack(anchor="e")
-        tk.Label(linaje, text="Columna = generación; nodo = sobreviviente (arriba el mejor). "
-                              "Gris: pasó como padre. Naranja: hijo y sus padres.",
-                 fg="#666", font=("Segoe UI", 8), wraplength=self.ANCHO_PANEL - 40,
-                 justify="left").pack(fill="x")
+        linaje = tk.LabelFrame(panel, text="Linaje (columna = generación, fila 1 = el mejor)", padx=4, pady=2)
+        linaje.grid(row=2, column=0, sticky="ew", pady=(0, 4))
+        self.grafo = tk.Canvas(linaje, height=self.ALTO_GRAFO, bg="white", highlightthickness=0)
+        self.grafo.pack(fill="x")
+        self.grafo.bind("<Configure>", lambda e: self.dibujar_grafo())
+        leyenda = tk.Frame(linaje)
+        leyenda.pack(fill="x")
+        for fila, (marca, color, texto) in enumerate(LEYENDA_LINAJE):
+            tk.Label(leyenda, text=marca, fg=color, font=self.fuente(8, True)).grid(row=fila, column=0, sticky="w")
+            tk.Label(leyenda, text=texto, fg="#444", font=self.fuente(8), anchor="w").grid(
+                row=fila, column=1, sticky="w", padx=(4, 0))
+        leyenda.columnconfigure(1, weight=1)
+        tk.Button(leyenda, text="Ampliar", command=lambda: self.ampliar("grafo")).grid(
+            row=len(LEYENDA_LINAJE) - 1, column=2, sticky="e")
 
-        resultado = tk.LabelFrame(panel, text="Mejor surtido", padx=8, pady=4)
-        resultado.pack(fill="both", expand=True)
-        self.var_resultado = tk.StringVar()
-        tk.Label(resultado, textvariable=self.var_resultado, anchor="nw", justify="left",
-                 wraplength=self.ANCHO_PANEL - 40).pack(fill="both", expand=True)
+        resultado = tk.LabelFrame(panel, text="Mejor surtido", padx=4, pady=4)
+        resultado.grid(row=3, column=0, sticky="nsew")
+        resultado.columnconfigure(0, weight=1)
+        resultado.rowconfigure(0, weight=1)
+        self.texto_resultado = tk.Text(resultado, height=self.LINEAS_RESULTADO, wrap="word", font=self.fuente(9),
+                                       relief="flat", state="disabled", cursor="arrow",
+                                       bg=resultado.cget("bg"))
+        barra_resultado = tk.Scrollbar(resultado, orient="vertical", command=self.texto_resultado.yview)
+
+        def mover_barra(primero, ultimo):
+            # La barra solo aparece si el texto no cabe
+            if float(primero) <= 0 and float(ultimo) >= 1:
+                barra_resultado.grid_remove()
+            else:
+                barra_resultado.grid(row=0, column=1, sticky="ns")
+            barra_resultado.set(primero, ultimo)
+
+        self.texto_resultado.configure(yscrollcommand=mover_barra)
+        self.texto_resultado.grid(row=0, column=0, sticky="nsew")
 
         # Lienzo principal con barras de desplazamiento
         zona = tk.Frame(self.raiz)
@@ -227,38 +328,41 @@ class App:
         self.lienzo.grid(row=0, column=0, sticky="nsew")
         barra_y.grid(row=0, column=1, sticky="ns")
         barra_x.grid(row=1, column=0, sticky="ew")
+        self.lienzo.bind("<Configure>", self.al_cambiar_tamano)
         self.lienzo.bind("<MouseWheel>", lambda e: self.lienzo.yview_scroll(int(-e.delta / 120), "units"))
         self.lienzo.bind("<Shift-MouseWheel>", lambda e: self.lienzo.xview_scroll(int(-e.delta / 120), "units"))
 
     # Control
 
-    def cambiar_modo(self, modo):
-        if modo == "tienda":
-            ags.usar_datos_tienda()
-            self.modo = "Datos de la tienda"
-        else:
-            usar_ejemplo()
-            self.modo = "Ejemplo (3 prendas)"
+    def al_cambiar_tamano(self, evento):
+        """Al cambiar el ancho del lienzo se vuelven a calcular las columnas de nodos y bloques."""
+        if evento.width != self.ancho_dibujado:
+            self.ancho_dibujado = evento.width
+            if hasattr(self, "sim"):
+                self.dibujar()
+
+    def valores_demostracion(self):
+        """Restaura N, generaciones y semilla de demostración y reinicia la corrida."""
+        self.var_n.set(str(N_DEMO))
+        self.var_gen.set(str(GEN_DEMO))
+        self.var_semilla.set(str(SEMILLA_DEMO))
         self.reiniciar()
 
-    def leer_semilla(self):
-        try:
-            semilla = int(self.var_semilla.get())
-            self.var_aviso.set("")
-        except ValueError:
-            semilla = 1
-            self.var_semilla.set("1")
-            self.var_aviso.set("Semilla no válida: se usó 1")
-        return semilla
-
     def reiniciar(self):
+        """Valida los parámetros, los asigna a ags_surtido y empieza una corrida nueva."""
         self.pausar()
-        semilla = self.leer_semilla()
+        try:
+            n, generaciones, semilla = leer_parametros(
+                self.var_n.get(), self.var_gen.get(), self.var_semilla.get())
+        except ValueError as error:
+            self.var_aviso.set(str(error))
+            return
+        self.var_aviso.set("")
+        ags.N = n
+        ags.GEN = generaciones
         self.var_parametros.set(
-            f"{self.modo}  |  N = {ags.N}  |  {ags.GEN} generaciones  |  P = {ags.P}  |  λ = {ags.LAMBDA}")
-        self.celda = 22 if ags.L <= 6 else 16
-        self.ancho_nodo = max(150, ags.L * self.celda + 16)
-        self.alto_nodo = self.celda + 46
+            f"N = {ags.N}  |  {ags.GEN} generaciones  |  semilla {semilla}  |  "
+            f"P = ${ags.P:,}  |  λ = {ags.LAMBDA}")
         self.sim = Simulacion(semilla)
         self.refrescar()
 
@@ -304,16 +408,14 @@ class App:
 
     def actualizar_panel(self):
         sim = self.sim
-        self.var_gen.set(f"Generación: {sim.gen} de {ags.GEN}")
-        self.var_etapa.set(f"Etapa {sim.etapa} de 7: {ETAPAS[sim.etapa - 1]}")
+        self.var_gen_etapa.set(
+            f"Generación {sim.gen} de {ags.GEN}  |  Etapa {sim.etapa} de 7: {ETAPAS[sim.etapa - 1]}")
         if sim.historial:
             g, mejor, promedio, cromosoma = sim.historial[-1]
-            self.var_mejor.set(f"Mejor aptitud (gen. {g}): {mejor}")
-            self.var_cromosoma.set(f"Mejor cromosoma: {ags.a_texto(cromosoma)}")
-            self.var_promedio.set(f"Promedio (gen. {g}): {promedio:.1f}")
+            self.var_mejor.set(f"Mejor (gen. {g}): f = {mejor:,}   {ags.a_texto(cromosoma)}")
+            self.var_promedio.set(f"Promedio (gen. {g}): {promedio:,.1f}")
         else:
-            self.var_mejor.set("Mejor aptitud: -")
-            self.var_cromosoma.set("Mejor cromosoma: -")
+            self.var_mejor.set("Mejor: -")
             self.var_promedio.set("Promedio: -")
         self.dibujar_grafica()
         self.dibujar_grafo()
@@ -352,30 +454,46 @@ class App:
                 self.dibujar_grafo(lienzo, ancho, alto)
 
     def actualizar_resultado(self):
+        """Mejor surtido final con nombres completos, costo, ganancia y sobrante."""
         if not self.sim.terminada:
-            self.var_resultado.set("Se muestra al terminar las generaciones.")
-            return
-        mejor = self.sim.poblacion[0]
-        costo, ganancia = ags.costo_ganancia(mejor)
-        lineas = [f"Cromosoma: {ags.a_texto(mejor)}", "Lotes comprados:"]
-        lineas += [f"  - {ags.LOTES[j][0]}" for j in range(ags.L) if mejor[j] == 1]
-        lineas += [f"Costo: {costo}", f"Ganancia: {ganancia}",
-                   f"Sobrante del presupuesto: {ags.P - costo}"]
-        if costo > ags.P:
-            lineas.append("Aviso: el surtido excede el presupuesto.")
-        self.var_resultado.set("\n".join(lineas))
+            texto = "Se muestra al terminar las generaciones."
+        else:
+            mejor = self.sim.poblacion[0]
+            costo, ganancia = ags.costo_ganancia(mejor)
+            lineas = [f"Cromosoma: {ags.a_texto(mejor)}", "Lotes comprados:"]
+            for j in range(ags.L):
+                if mejor[j] == 1:
+                    lineas.append(f"  - {ags.LOTES[j][0]}")
+            lineas.append(f"Costo: ${costo:,}")
+            lineas.append(f"Ganancia: ${ganancia:,}")
+            if costo <= ags.P:
+                lineas.append(f"Sobra del presupuesto: ${ags.P - costo:,}")
+            else:
+                lineas.append(f"Se pasa del presupuesto por ${costo - ags.P:,}")
+            texto = "\n".join(lineas)
+        t = self.texto_resultado
+        t.config(state="normal")
+        t.delete("1.0", "end")
+        t.insert("end", texto)
+        t.config(state="disabled")
 
     def dibujar_grafica(self, g=None, ancho_total=None, alto_total=None):
         g = g or self.grafica
-        ancho_total = ancho_total or self.GRAF_ANCHO
-        alto_total = alto_total or self.GRAF_ALTO
+        ancho_total = ancho_total or g.winfo_width()
+        alto_total = alto_total or g.winfo_height()
+        if ancho_total < 50 or alto_total < 50:
+            return
         g.delete("all")
-        ml, mr, mt, mb = 52, 12, 24, 26
+        letra = self.fuente(8).metrics("linespace")
+        ml = self.fuente(8).measure("1,000,000") + 8
+        mr = 12
+        mt = self.fuente(9, True).metrics("linespace") + 8
+        mb = letra + 10
         ancho = ancho_total - ml - mr
         alto = alto_total - mt - mb
         g.create_rectangle(ml, mt, ml + ancho, mt + alto, outline="#999")
-        g.create_text(ml, 4, text="Mejor", fill="#1f77b4", anchor="nw", font=("Segoe UI", 9, "bold"))
-        g.create_text(ml + 60, 4, text="Promedio", fill="#ff7f0e", anchor="nw", font=("Segoe UI", 9, "bold"))
+        g.create_text(ml, 4, text="Mejor", fill="#1f77b4", anchor="nw", font=self.fuente(9, True))
+        g.create_text(ml + 60, 4, text="Promedio", fill="#ff7f0e", anchor="nw", font=self.fuente(9, True))
         historial = self.sim.historial
         if not historial:
             g.create_text(ml + ancho / 2, mt + alto / 2, text="Sin datos", fill="#999")
@@ -385,15 +503,15 @@ class App:
         mejores = [h[1] for h in historial]
         promedios = [h[2] for h in historial]
         if min(promedios) < 0:
-            ymin, ymax = 0, max(mejores) * 1.15
-            self.var_nota_grafica.set("Promedios negativos fuera de escala (el eje empieza en 0).")
+            # Eje de 0 a mejor * 1.15: los promedios negativos quedan fuera de escala
+            tope = max(max(mejores) * 1.15, 100)
+            marcas = [m for m in marcas_verticales(0, tope) if m >= 0]
+            self.var_nota_grafica.set("Promedios negativos de las primeras generaciones "
+                                      "fuera de escala (penalización por exceder el presupuesto).")
         else:
-            ymin, ymax = min(promedios + mejores), max(promedios + mejores)
-            margen = (ymax - ymin) * 0.08 or 1
-            ymin, ymax = ymin - margen, ymax + margen
+            marcas = marcas_verticales(min(promedios + mejores), max(promedios + mejores))
             self.var_nota_grafica.set("")
-        if ymax <= ymin:
-            ymax = ymin + 1
+        ymin, ymax = marcas[0], marcas[-1]
 
         def px(gen):
             return ml + (gen - 1) / max(ags.GEN - 1, 1) * ancho
@@ -402,13 +520,17 @@ class App:
             valor = max(valor, ymin)
             return mt + (ymax - valor) / (ymax - ymin) * alto
 
-        for i in range(4):
-            valor = ymin + (ymax - ymin) * i / 3
+        # Con poca altura se omiten marcas para que los números no se encimen
+        separacion = alto / max(len(marcas) - 1, 1)
+        salto = 1
+        while salto * separacion < letra + 2:
+            salto += 1
+        for valor in marcas[::salto]:
             y = py(valor)
             g.create_line(ml, y, ml + ancho, y, fill="#eee")
-            g.create_text(ml - 4, y, text=f"{valor:.0f}", anchor="e", font=("Segoe UI", 8))
+            g.create_text(ml - 4, y, text=f"{valor:,}", anchor="e", font=self.fuente(8))
         for gen in sorted({1, (ags.GEN + 1) // 2, ags.GEN}):
-            g.create_text(px(gen), mt + alto + 4, text=str(gen), anchor="n", font=("Segoe UI", 8))
+            g.create_text(px(gen), mt + alto + 4, text=str(gen), anchor="n", font=self.fuente(8))
 
         for serie, color in ((mejores, "#1f77b4"), (promedios, "#ff7f0e")):
             puntos = [(px(h[0]), py(v)) for h, v in zip(historial, serie)]
@@ -420,8 +542,10 @@ class App:
     def dibujar_grafo(self, g=None, ancho_total=None, alto_total=None):
         """Grafo de linaje: columnas = generaciones, nodos = sobrevivientes."""
         g = g or self.grafo
-        ancho_total = ancho_total or self.GRAF_ANCHO
-        alto_total = alto_total or self.GRAFO_ALTO
+        ancho_total = ancho_total or g.winfo_width()
+        alto_total = alto_total or g.winfo_height()
+        if ancho_total < 50 or alto_total < 50:
+            return
         g.delete("all")
         ml, mr, mt, mb = 12, 12, 10, 18
         ancho = ancho_total - ml - mr
@@ -456,13 +580,20 @@ class App:
                               outline="#1f77b4" if mejor else "white", width=2 if mejor else 1)
         for col in sorted({0, ags.GEN // 2, ags.GEN}):
             x, _ = posicion(col, 0)
-            g.create_text(x, alto_total - 3, text=str(col), anchor="s", font=("Segoe UI", 8))
+            g.create_text(x, alto_total - 3, text=str(col), anchor="s", font=self.fuente(8))
 
     # Dibujo de elementos básicos
 
+    def columnas_para(self, ancho_bloque, separacion, maximo):
+        """Cuántos bloques caben en una fila del lienzo principal (sin barra horizontal)."""
+        ancho = self.lienzo.winfo_width()
+        if ancho < 200:
+            ancho = 600       # el lienzo todavía no se muestra; al mostrarse se redibuja
+        return max(1, min(maximo, (ancho - 14) // (ancho_bloque + separacion)))
+
     def texto(self, x, y, contenido, **opciones):
         opciones.setdefault("anchor", "nw")
-        opciones.setdefault("font", ("Segoe UI", 10))
+        opciones.setdefault("font", self.fuente(10))
         return self.lienzo.create_text(x, y, text=contenido, **opciones)
 
     def rect_redondeado(self, x1, y1, x2, y2, r=10, **opciones):
@@ -473,7 +604,7 @@ class App:
     def bits(self, x, y, cromosoma, colores=None, resaltar=(), tenue=False):
         """Dibuja un cromosoma como celdas de un bit cada una."""
         c = self.celda
-        fuente = ("Consolas", 10 if c > 16 else 9, "bold")
+        fuente = self.fuente(9, True, True)
         for j, bit in enumerate(cromosoma):
             relleno = colores[j] if colores else "#ffffff"
             borde = "#555555"
@@ -494,23 +625,24 @@ class App:
         w, h = self.ancho_nodo, self.alto_nodo
         self.rect_redondeado(x, y, x + w, y + h, fill=VERDE if cabe else ROJO,
                              outline=VERDE_BORDE if cabe else ROJO_BORDE, width=2)
-        self.texto(x + 8, y + 5, etiqueta, font=("Segoe UI", 10, "bold"))
+        self.texto(x + 8, y + 5, etiqueta, font=self.fuente(10, True))
         if nota:
-            self.texto(x + w - 8, y + 6, nota, anchor="ne", font=("Segoe UI", 8), fill="#555")
-        self.bits(x + (w - ags.L * self.celda) / 2, y + 24, cromosoma)
-        self.texto(x + w / 2, y + self.celda + 28, f"f = {ags.aptitud(cromosoma)}   costo = {costo}",
-                   anchor="n", font=("Segoe UI", 9))
+            self.texto(x + w - 8, y + 6, nota, anchor="ne", font=self.fuente(8), fill="#555")
+        self.bits(x + (w - ags.L * self.celda) / 2, y + self.y_bits, cromosoma)
+        self.texto(x + w / 2, y + self.y_texto, f"f = {ags.aptitud(cromosoma):,}   costo = {costo:,}",
+                   anchor="n", font=self.fuente(9))
 
     def fila_bits(self, x, y, etiqueta, cromosoma, colores, resaltar=()):
-        self.texto(x, y + self.celda / 2, etiqueta, anchor="w", font=("Segoe UI", 9, "bold"))
-        self.bits(x + 46, y, cromosoma, colores, resaltar)
+        self.texto(x, y + self.celda / 2, etiqueta, anchor="w", font=self.fuente(9, True))
+        self.bits(x + self.x_bits, y, cromosoma, colores, resaltar)
 
     def leyenda(self, y, elementos):
         x = 14
         for color, texto in elementos:
             self.lienzo.create_rectangle(x, y + 2, x + 14, y + 16, fill=color, outline="#555")
-            self.texto(x + 20, y, texto, font=("Segoe UI", 9))
-            x += 40 + len(texto) * 6
+            self.texto(x + 20, y, texto, font=self.fuente(9))
+            x += 40 + self.fuente(9).measure(texto)
+        return x
 
     def posicion(self, i, columnas, y0):
         x = 14 + (i % columnas) * (self.ancho_nodo + 22)
@@ -527,10 +659,10 @@ class App:
     def dibujar(self):
         self.lienzo.delete("all")
         sim = self.sim
-        self.texto(14, 8, f"Generación {sim.gen}  -  Etapa {sim.etapa}: {ETAPAS[sim.etapa - 1]}",
-                   font=("Segoe UI", 13, "bold"))
+        titulo = f"Generación {sim.gen}  -  Etapa {sim.etapa}: {ETAPAS[sim.etapa - 1]}"
+        self.texto(14, 8, titulo, font=self.fuente(13, True))
         if sim.terminada:
-            self.texto(420, 10, "Corrida terminada", font=("Segoe UI", 10, "bold"), fill=VERDE_BORDE)
+            self.texto(14 + self.fuente(13, True).measure(titulo) + 24, 10, "Corrida terminada", font=self.fuente(10, True), fill=VERDE_BORDE)
         dibujar_etapa = [self.etapa_poblacion, self.etapa_emparejamiento, self.etapa_cruce,
                          self.etapa_mutacion, self.etapa_union, self.etapa_eliminacion,
                          self.etapa_renumeracion][sim.etapa - 1]
@@ -542,7 +674,7 @@ class App:
 
     def etapa_poblacion(self, y0):
         self.leyenda(y0, [(VERDE, "costo <= P"), (ROJO, "costo > P")])
-        columnas = ags.N if ags.N <= 6 else 5
+        columnas = self.columnas_para(self.ancho_nodo, 22, ags.N)
         for i, x in enumerate(self.sim.datos["padres"]):
             px, py = self.posicion(i, columnas, y0 + 30)
             self.nodo(px, py, f"I{i + 1}", x)
@@ -550,9 +682,9 @@ class App:
     def etapa_emparejamiento(self, y0):
         datos = self.sim.datos
         parejas = datos["parejas"]
-        columnas = min(len(parejas), 2)
-        enlace = 80
+        enlace = 60
         ancho_bloque = 2 * self.ancho_nodo + enlace
+        columnas = self.columnas_para(ancho_bloque, 30, len(parejas))
         for p, pareja in enumerate(parejas):
             bx = 14 + (p % columnas) * (ancho_bloque + 30)
             by = y0 + (p // columnas) * (self.alto_nodo + 26)
@@ -561,14 +693,14 @@ class App:
             self.lienzo.create_line(bx + self.ancho_nodo, medio, bx + self.ancho_nodo + enlace, medio,
                                     width=4, fill=color)
             self.texto(bx + self.ancho_nodo + enlace / 2, medio - 6, f"Pareja {p + 1}", anchor="s",
-                       font=("Segoe UI", 9, "bold"), fill=color)
+                       font=self.fuente(9, True), fill=color)
             self.nodo(bx, by, f"I{pareja['a'] + 1}", datos["padres"][pareja["a"]])
             self.nodo(bx + self.ancho_nodo + enlace, by, f"I{pareja['b'] + 1}", datos["padres"][pareja["b"]])
 
     def bloques(self, y0, alto_bloque, ancho_bloque):
         """Posiciones (x, y) de un bloque por pareja en una cuadrícula."""
         n = len(self.sim.datos["parejas"])
-        columnas = min(n, 3)
+        columnas = self.columnas_para(ancho_bloque, 24, n)
         return [(14 + (p % columnas) * (ancho_bloque + 24), y0 + (p // columnas) * (alto_bloque + 14))
                 for p in range(n)]
 
@@ -578,37 +710,37 @@ class App:
         datos = self.sim.datos
         c = self.celda
         rh = c + 6
-        ancho_bloque = 46 + ags.L * c + 30
+        ancho_bloque = self.x_bits + ags.L * c + 30
         alto_bloque = 20 + 4 * rh + 8 + 8
         posiciones = self.bloques(y0 + 30, alto_bloque, ancho_bloque)
         for p, (pareja, (bx, by)) in enumerate(zip(datos["parejas"], posiciones)):
             k = pareja["k"]
             a, b = datos["padres"][pareja["a"]], datos["padres"][pareja["b"]]
             self.texto(bx, by, f"Pareja {p + 1}:  I{pareja['a'] + 1} x I{pareja['b'] + 1}   (k = {k})",
-                       font=("Segoe UI", 9, "bold"))
+                       font=self.fuente(9, True))
             ry = by + 20
             col_h1, col_h2 = self.colores_hijos(k)
             self.fila_bits(bx, ry, f"I{pareja['a'] + 1}", a, [COLOR_A] * ags.L)
             self.fila_bits(bx, ry + rh, f"I{pareja['b'] + 1}", b, [COLOR_B] * ags.L)
             self.fila_bits(bx, ry + 2 * rh + 8, f"H{2 * p + 1}", pareja["antes"][0], col_h1)
             self.fila_bits(bx, ry + 3 * rh + 8, f"H{2 * p + 2}", pareja["antes"][1], col_h2)
-            xk = bx + 46 + k * c
+            xk = bx + self.x_bits + k * c
             self.lienzo.create_line(xk, ry - 3, xk, ry + 4 * rh + 8 + 1, fill=PUNTO_CRUCE, width=3)
 
     def etapa_mutacion(self, y0):
         datos = self.sim.datos
         total = sum(len(cs) for pareja in datos["parejas"] for cs in pareja["cambios"])
-        self.leyenda(y0, [(MUTADO, "bit mutado")])
+        fin_leyenda = self.leyenda(y0, [(MUTADO, "bit mutado")])
         resumen = (f"Bits mutados en esta generación: {total}" if total
                    else "Ningún bit mutó en esta generación")
-        self.texto(190, y0, resumen, font=("Segoe UI", 9))
+        self.texto(fin_leyenda + 20, y0, resumen, font=self.fuente(9))
         c = self.celda
         rh = c + 6
-        ancho_bloque = 46 + ags.L * c + 30
+        ancho_bloque = self.x_bits + ags.L * c + 12 + self.ancho_aptitud
         alto_bloque = 20 + 2 * (rh + 18) + 4
         posiciones = self.bloques(y0 + 30, alto_bloque, ancho_bloque)
         for p, (pareja, (bx, by)) in enumerate(zip(datos["parejas"], posiciones)):
-            self.texto(bx, by, f"Pareja {p + 1}", font=("Segoe UI", 9, "bold"))
+            self.texto(bx, by, f"Pareja {p + 1}", font=self.fuente(9, True))
             origen = self.colores_hijos(pareja["k"])
             for n in range(2):
                 antes, despues = pareja["antes"][n], pareja["despues"][n]
@@ -618,25 +750,26 @@ class App:
                     colores[j] = MUTADO
                 ry = by + 20 + n * (rh + 18)
                 self.fila_bits(bx, ry, f"H{2 * p + n + 1}", despues, colores, resaltar=cambios)
+                self.texto(bx + self.x_bits + ags.L * c + 12, ry + c / 2, f"f = {ags.aptitud(despues):,}",
+                           anchor="w", font=self.fuente(9))
                 if cambios:
                     nota = "muta " + ", ".join(f"bit {j + 1} ({antes[j]}→{despues[j]})" for j in cambios)
                 else:
                     nota = "sin mutación"
-                self.texto(bx + 46, ry + c + 1, f"{nota}  |  f = {ags.aptitud(despues)}",
-                           font=("Segoe UI", 8), fill="#444")
+                self.texto(bx + self.x_bits, ry + c + 1, nota, font=self.fuente(8), fill="#444")
 
     def columna(self, y0, eliminando):
         """Los 2N individuos ordenados de mayor a menor aptitud."""
         datos = self.sim.datos
         c = self.celda
         rh = c + 8
-        ancho_tabla = 90 + ags.L * c + 230
+        ancho_tabla = self.x_bits_tabla + ags.L * c + 12 + self.ancho_aptitud + self.ancho_rol + 8
         if eliminando:
             self.texto(14, y0, f"Se eliminan los {ags.N} peores; se conservan los {ags.N} mejores.",
-                       font=("Segoe UI", 9))
+                       font=self.fuente(9))
         else:
             self.texto(14, y0, "Mayor a menor aptitud. En un empate, los padres van antes que los hijos.",
-                       font=("Segoe UI", 9))
+                       font=self.fuente(9))
         y0 += 26
         for pos, i in enumerate(datos["orden"]):
             x = 14
@@ -651,18 +784,18 @@ class App:
             else:
                 relleno, borde, tinta = ROJO, ROJO_BORDE, "black"
             self.lienzo.create_rectangle(x, y, x + ancho_tabla, y + rh - 3, fill=relleno, outline=borde)
-            self.texto(x + 34, y + (rh - 3) / 2, f"#{pos + 1}", anchor="e", fill=tinta, font=("Segoe UI", 9))
+            self.texto(x + self.x_numero, y + (rh - 3) / 2, f"#{pos + 1}", anchor="e", fill=tinta, font=self.fuente(9))
             es_padre = i < ags.N
             etiqueta = f"I{i + 1}" if es_padre else f"H{i - ags.N + 1}"
-            self.texto(x + 42, y + (rh - 3) / 2, etiqueta, anchor="w", fill=tinta, font=("Segoe UI", 9, "bold"))
-            self.bits(x + 80, y + 2, cromosoma, tenue=descartado)
-            xf = x + 80 + ags.L * c + 12
-            self.texto(xf, y + (rh - 3) / 2, f"f = {ags.aptitud(cromosoma)}", anchor="w", fill=tinta,
-                       font=("Segoe UI", 9))
+            self.texto(x + self.x_etiqueta, y + (rh - 3) / 2, etiqueta, anchor="w", fill=tinta, font=self.fuente(9, True))
+            self.bits(x + self.x_bits_tabla, y + 2, cromosoma, tenue=descartado)
+            xf = x + self.x_bits_tabla + ags.L * c + 12
+            self.texto(xf, y + (rh - 3) / 2, f"f = {ags.aptitud(cromosoma):,}", anchor="w", fill=tinta,
+                       font=self.fuente(9))
             rol = "padre" if es_padre else "hijo"
             if eliminando:
                 rol += "  -  se elimina" if descartado else "  -  se queda"
-            self.texto(xf + 90, y + (rh - 3) / 2, rol, anchor="w", fill=tinta, font=("Segoe UI", 9))
+            self.texto(xf + self.ancho_aptitud, y + (rh - 3) / 2, rol, anchor="w", fill=tinta, font=self.fuente(9))
             if descartado:
                 self.lienzo.create_line(x + 4, y + (rh - 3) / 2, x + ancho_tabla - 4, y + (rh - 3) / 2,
                                         fill="#777", width=2)
@@ -679,8 +812,8 @@ class App:
     def etapa_renumeracion(self, y0):
         datos = self.sim.datos
         self.texto(14, y0, "Los sobrevivientes son I1..IN de la siguiente generación (se indica su origen).",
-                   font=("Segoe UI", 9))
-        columnas = ags.N if ags.N <= 6 else 5
+                   font=self.fuente(9))
+        columnas = self.columnas_para(self.ancho_nodo, 22, ags.N)
         for pos, i in enumerate(datos["orden"][:ags.N]):
             origen = f"I{i + 1}" if i < ags.N else f"H{i - ags.N + 1}"
             px, py = self.posicion(pos, columnas, y0 + 28)
