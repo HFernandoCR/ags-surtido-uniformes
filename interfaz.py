@@ -13,8 +13,20 @@ COLOR_MEJOR = "#1f6feb"
 COLOR_PROMEDIO = "#e8590c"
 COLOR_ERROR = "#c92a2a"
 
+# Valores de la tienda: se guardan al importar, antes de que aplicar_parametros los modifique
+P_TIENDA = ags.P
+N_TIENDA = ags.N
+GEN_TIENDA = ags.GEN
+LAMBDA_TIENDA = ags.LAMBDA
+SEMILLA_TIENDA = 1
+
+AVISO_LENTO = "Con tantas generaciones la comparación puede tardar más de un minuto."
+GEN_LENTA = 2000
+
 MARGEN = 8
 EJECUCIONES = 30
+FILAS_SURTIDO = 7
+ALTO_MINIMO_GRAFICA = 250
 
 
 # 1. LECTURA Y VALIDACIÓN DE DATOS
@@ -141,8 +153,8 @@ class Interfaz:
         self.historial = []
         self.resultado_hilo = None
         raiz.title("AGS - Surtido de tienda de uniformes")
-        raiz.geometry("1200x780")
-        raiz.minsize(1000, 650)
+        raiz.geometry("1366x768")
+        raiz.minsize(1000, 640)
         self.configurar_estilo()
 
         raiz.columnconfigure(0, weight=0)
@@ -162,7 +174,7 @@ class Interfaz:
         self.fuente = tkfont.nametofont("TkDefaultFont")
         self.fuente_pequena = tkfont.Font(family="DejaVu Sans", size=8)
         self.fuente_ejes = tkfont.Font(family="DejaVu Sans", size=9)
-        estilo.configure("Treeview", rowheight=24)
+        estilo.configure("Treeview", rowheight=22)
         estilo.configure("Treeview.Heading", font=("DejaVu Sans", 10, "bold"))
         estilo.configure("Error.TLabel", foreground=COLOR_ERROR)
         estilo.configure("Titulo.TLabel", font=("DejaVu Sans", 10, "bold"))
@@ -174,11 +186,11 @@ class Interfaz:
 
         cuadro = ttk.LabelFrame(marco, text="Parámetros", padding=MARGEN)
         cuadro.pack(fill="x")
-        valores = (("P", "Presupuesto", ags.P),
-                   ("N", "Tamaño de población N (par)", ags.N),
-                   ("GEN", "Generaciones", ags.GEN),
-                   ("lambda", "Lambda", ags.LAMBDA),
-                   ("semilla", "Semilla (vacía = aleatoria)", 1))
+        valores = (("P", "Presupuesto", P_TIENDA),
+                   ("N", "Población N (par)", N_TIENDA),
+                   ("GEN", "Generaciones", GEN_TIENDA),
+                   ("lambda", "Lambda", LAMBDA_TIENDA),
+                   ("semilla", "Semilla (vacía = azar)", SEMILLA_TIENDA))
         self.campos = {}
         for fila, (clave, texto, inicial) in enumerate(valores):
             ttk.Label(cuadro, text=texto).grid(row=fila, column=0, sticky="w", pady=3)
@@ -192,17 +204,18 @@ class Interfaz:
         self.boton_comparar = ttk.Button(
             marco, text=f"Comparar métodos ({EJECUCIONES} ejecuciones)", command=self.comparar)
         self.boton_comparar.pack(fill="x", pady=4)
+        self.boton_tienda = ttk.Button(marco, text="Valores de la tienda", command=self.valores_tienda)
+        self.boton_tienda.pack(fill="x", pady=4)
 
         self.mensaje = ttk.Label(marco, text="", style="Error.TLabel", wraplength=260, justify="left")
         self.mensaje.pack(fill="x", pady=(MARGEN, 0))
 
     def crear_panel_derecho(self):
-        """Surtido recomendado, comparación, métodos y gráfica."""
+        """Surtido recomendado, comparaciones y gráfica (la gráfica ocupa el espacio sobrante)."""
         marco = ttk.Frame(self.raiz, padding=MARGEN)
         marco.grid(row=0, column=1, sticky="nsew")
         marco.columnconfigure(0, weight=1)
-        marco.rowconfigure(1, weight=2)
-        marco.rowconfigure(4, weight=3)
+        marco.rowconfigure(3, weight=1)
 
         # Surtido recomendado
         encabezado = ttk.Frame(marco)
@@ -212,64 +225,78 @@ class Interfaz:
         self.etiqueta_config.pack(anchor="w")
 
         self.tabla_surtido, cuadro = self.crear_tabla(
-            marco, (("lote", "Lote", "w"), ("costo", "Costo", "e"), ("ganancia", "Ganancia", "e")), 6)
-        cuadro.grid(row=1, column=0, sticky="nsew", pady=4)
+            marco, (("lote", "Lote", "w"), ("costo", "Costo", "e"), ("ganancia", "Ganancia", "e")),
+            FILAS_SURTIDO)
+        cuadro.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         self.fijar_ancho_nombres()
 
-        pie = ttk.Frame(marco)
-        pie.grid(row=2, column=0, sticky="ew")
-        self.etiqueta_sobra = ttk.Label(pie, text="")
-        self.etiqueta_sobra.pack(anchor="w")
-        self.etiqueta_gen = ttk.Label(pie, text="")
-        self.etiqueta_gen.pack(anchor="w")
-        self.tabla_optimo, cuadro_optimo = self.crear_tabla(
-            pie, (("metodo", "Método", "w"), ("ganancia", "Ganancia", "e"),
-                  ("porcentaje", "% del óptimo", "e")), 3)
-        cuadro_optimo.pack(fill="x", pady=(4, 0))
+        # Sobrante y generación, y las dos tablas de comparación una junto a la otra
+        medio = ttk.Frame(marco)
+        medio.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        medio.columnconfigure(0, weight=2, uniform="comparacion")
+        medio.columnconfigure(1, weight=3, uniform="comparacion")
 
-        # Comparación de métodos
-        cuadro_metodos = ttk.Frame(marco)
-        cuadro_metodos.grid(row=3, column=0, sticky="ew", pady=(MARGEN, 0))
-        cuadro_metodos.columnconfigure(0, weight=1)
-        titulo = ttk.Frame(cuadro_metodos)
-        titulo.grid(row=0, column=0, sticky="ew")
-        ttk.Label(titulo, text="Comparación de métodos", style="Titulo.TLabel").pack(side="left")
+        linea = ttk.Frame(medio)
+        linea.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.etiqueta_sobra = ttk.Label(linea, text="")
+        self.etiqueta_sobra.pack(side="left")
+        self.etiqueta_gen = ttk.Label(linea, text="")
+        self.etiqueta_gen.pack(side="left", padx=(MARGEN * 2, 0))
+
+        ttk.Label(medio, text="Comparación con el óptimo (una ejecución)",
+                  style="Titulo.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.tabla_optimo, cuadro_optimo = self.crear_tabla(
+            medio, (("metodo", "Método", "w"), ("ganancia", "Ganancia", "e"),
+                    ("porcentaje", "% del óptimo", "e")), 3)
+        cuadro_optimo.grid(row=2, column=0, sticky="ew", padx=(0, MARGEN), pady=(4, 0))
+
+        titulo = ttk.Frame(medio)
+        titulo.grid(row=1, column=1, sticky="ew", pady=(4, 0))
+        ttk.Label(titulo, text=f"Comparación de métodos ({EJECUCIONES} ejecuciones)",
+                  style="Titulo.TLabel").pack(side="left")
         self.etiqueta_calculando = ttk.Label(titulo, text="")
         self.etiqueta_calculando.pack(side="left", padx=MARGEN)
-        self.tabla_metodos, cuadro_tabla = self.crear_tabla(
-            cuadro_metodos, (("metodo", "Método", "w"), ("media", "Media", "e"),
-                             ("desv", "Desv.", "e"), ("peor", "Peor", "e"),
-                             ("porcentaje", "% óptimo", "e"), ("optimos", "Óptimos", "e")), 3)
-        cuadro_tabla.grid(row=1, column=0, sticky="ew", pady=4)
+        self.tabla_metodos, cuadro_metodos = self.crear_tabla(
+            medio, (("metodo", "Método", "w"), ("media", "Media", "e"),
+                    ("desv", "Desv.", "e"), ("peor", "Peor", "e"),
+                    ("porcentaje", "% óptimo", "e"), ("optimos", "Óptimos", "e")), 3)
+        cuadro_metodos.grid(row=2, column=1, sticky="ew", pady=(4, 0))
 
-        # Gráfica
+        # Gráfica: toda la altura que sobra, con un mínimo de ALTO_MINIMO_GRAFICA
         grafica = ttk.Frame(marco)
-        grafica.grid(row=4, column=0, sticky="nsew", pady=(MARGEN, 0))
+        grafica.grid(row=3, column=0, sticky="nsew", pady=(4, 0))
         cabecera = ttk.Frame(grafica)
         cabecera.pack(fill="x")
         ttk.Label(cabecera, text="Convergencia", style="Titulo.TLabel").pack(side="left")
         self.escala_log = tk.BooleanVar(value=False)
         ttk.Checkbutton(cabecera, text="Escala logarítmica en generaciones",
                         variable=self.escala_log, command=self.dibujar_grafica).pack(side="right")
-        self.lienzo = tk.Canvas(grafica, bg="white", height=200, highlightthickness=1,
-                                highlightbackground="#bbbbbb")
-        self.lienzo.pack(fill="both", expand=True, pady=4)
+        self.lienzo = tk.Canvas(grafica, bg="white", height=ALTO_MINIMO_GRAFICA,
+                                highlightthickness=1, highlightbackground="#bbbbbb")
+        self.lienzo.pack(fill="both", expand=True, pady=(4, 0))
         self.lienzo.bind("<Configure>", lambda e: self.dibujar_grafica())
 
     def crear_tabla(self, padre, columnas, altura):
-        """Treeview con barra vertical. Regresa (tabla, marco que la contiene)."""
+        """Treeview de altura fija. La barra vertical solo se ve si hay más filas que la altura.
+        Regresa (tabla, marco que la contiene)."""
         cuadro = ttk.Frame(padre)
         cuadro.columnconfigure(0, weight=1)
-        cuadro.rowconfigure(0, weight=1)
         tabla = ttk.Treeview(cuadro, columns=[c[0] for c in columnas], show="headings", height=altura)
         for clave, texto, anclaje in columnas:
-            ancho = self.fuente.measure(texto) + 32
+            ancho = self.fuente.measure(texto) + 24
             tabla.heading(clave, text=texto, anchor=anclaje)
             tabla.column(clave, width=ancho, minwidth=ancho, anchor=anclaje, stretch=True)
         barra = ttk.Scrollbar(cuadro, orient="vertical", command=tabla.yview)
-        tabla.configure(yscrollcommand=barra.set)
-        tabla.grid(row=0, column=0, sticky="nsew")
-        barra.grid(row=0, column=1, sticky="ns")
+
+        def mover_barra(primero, ultimo):
+            if float(primero) <= 0 and float(ultimo) >= 1:
+                barra.grid_remove()
+            else:
+                barra.grid(row=0, column=1, sticky="ns")
+            barra.set(primero, ultimo)
+
+        tabla.configure(yscrollcommand=mover_barra)
+        tabla.grid(row=0, column=0, sticky="ew")
         return tabla, cuadro
 
     def fijar_ancho_nombres(self):
@@ -289,6 +316,15 @@ class Interfaz:
             return None
         self.mensaje.config(text="")
         return parametros
+
+    def valores_tienda(self):
+        """Restaura los parámetros iniciales de la tienda y la semilla 1."""
+        self.campos["P"].set(str(P_TIENDA))
+        self.campos["N"].set(str(N_TIENDA))
+        self.campos["GEN"].set(str(GEN_TIENDA))
+        self.campos["lambda"].set(str(LAMBDA_TIENDA))
+        self.campos["semilla"].set(str(SEMILLA_TIENDA))
+        self.mensaje.config(text="")
 
     # Ejecución del AGS
 
@@ -321,6 +357,8 @@ class Interfaz:
                     ags.LOTES[j][0], f"${ags.LOTES[j][1]:,}", f"${ags.LOTES[j][2]:,}"))
         self.tabla_surtido.insert("", "end", values=("Total", f"${costo:,}", f"${ganancia:,}"),
                                   tags=("total",))
+        filas = len(self.tabla_surtido.get_children())
+        self.tabla_surtido.configure(height=min(filas, FILAS_SURTIDO))
         self.tabla_surtido.tag_configure("total", font=("DejaVu Sans", 10, "bold"))
 
         if sobra < 0:
@@ -349,8 +387,11 @@ class Interfaz:
         if parametros is None:
             return
         aplicar_parametros(parametros)
+        if parametros["GEN"] > GEN_LENTA:
+            self.mensaje.config(text=AVISO_LENTO)
         self.boton_ags.state(["disabled"])
         self.boton_comparar.state(["disabled"])
+        self.boton_tienda.state(["disabled"])
         self.etiqueta_calculando.config(text="Calculando...")
         self.tabla_metodos.delete(*self.tabla_metodos.get_children())
         self.resultado_hilo = None
@@ -377,8 +418,11 @@ class Interfaz:
         else:
             self.etiqueta_calculando.config(text="")
             self.mensaje.config(text=f"Error al comparar: {datos}")
+        if self.mensaje.cget("text") == AVISO_LENTO:
+            self.mensaje.config(text="")
         self.boton_ags.state(["!disabled"])
         self.boton_comparar.state(["!disabled"])
+        self.boton_tienda.state(["!disabled"])
 
     # Gráfica de convergencia
 
