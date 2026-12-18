@@ -1,5 +1,7 @@
 # AGS para el surtido de una tienda de uniformes
 
+[![CI](https://github.com/HFernandoCR/ags-surtido-uniformes/actions/workflows/ci.yml/badge.svg)](https://github.com/HFernandoCR/ags-surtido-uniformes/actions/workflows/ci.yml)
+
 Algoritmo Genético Simple (AGS) que decide qué lotes de uniformes conviene comprar al proveedor
 con el presupuesto de cada surtido. Los datos son de una tienda real de uniformes escolares en
 la Central de Abastos de Oaxaca. Proyecto de Inteligencia Artificial (SCC-1012), Instituto
